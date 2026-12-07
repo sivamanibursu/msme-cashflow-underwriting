@@ -219,3 +219,93 @@ git add .
 git commit -m "feat(silver): build point-in-time silver layer and upload directly to S3"
 git push
 ```
+## 11. Build Gold Layer (Leakage-Free Feature Store & Direct S3 Upload)
+```powershell
+# 1. Run Gold feature engineering script (aggregates pre-application ledger cash-flows, B2B invoices & macro ratios)
+python scripts/build_gold.py
+
+# 2. Verify Gold Parquet file (515,077 rows x 36 features) and class distribution
+aws s3 ls s3://msme-cashflow-underwriting-gold-5bd6f33d/ --human-readable --summarize
+python -c "import polars as pl; df = pl.read_parquet('data/gold/sme_hybrid/gold_underwriting_features.parquet'); print('Gold Shape:', df.shape); print(df['default_flag'].value_counts().sort('default_flag'))"
+```
+
+---
+
+## 12. Phase 2: Train XGBoost Model & Register to AWS S3 ML Registry
+```powershell
+# 1. Install ML training & evaluation dependencies
+python -m pip install xgboost scikit-learn joblib scipy
+
+# 2. Train XGBoost with StratifiedGroupKFold (grouped by bank_account_id), evaluate ROC-AUC/PR-AUC/KS,
+#    and upload versioned model bundle + JSON run manifest to s3://msme-cashflow-underwriting-ml-registry-5bd6f33d/
+python scripts/train_model.py
+
+# 3. Verify registered model bundle and experiment run logs in AWS S3
+aws s3 ls s3://msme-cashflow-underwriting-ml-registry-5bd6f33d/models/underwriting_xgb/latest/ --human-readable
+aws s3 ls s3://msme-cashflow-underwriting-ml-registry-5bd6f33d/experiments/underwriting_xgb/ --human-readable
+
+# 4. Ensure local model binaries are ignored, then commit and push Gold + Training checkpoint to GitHub
+Add-Content -Path .gitignore -Value "`nartifacts/`nmlruns/`n"
+Get-Content .gitignore | Select-Object -Unique | Set-Content .gitignore
+git status
+git add .
+git commit -m "feat(gold-ml): build 515k-row gold feature store, train xgboost model, and register bundle in S3"
+git push
+```
+
+---
+
+## 13. Phase 3 (Upcoming): Real-Time FastAPI Scoring Service (`app/main.py`)
+```powershell
+# 1. Create root-level app/, tests/, and GitHub Actions workflow directories (separate from scripts/)
+New-Item -ItemType Directory -Force -Path app, tests, .github\workflows | Out-Null
+
+# 2. Install FastAPI serving & testing libraries
+python -m pip install fastapi uvicorn pydantic httpx pytest
+
+# 3. Run the FastAPI underwriting microservice locally (loads model from artifacts/ or S3 ml-registry)
+python -m uvicorn app.main:app --reload --port 8000
+
+# 4. Verify interactive Swagger docs & health endpoint in browser or PowerShell
+# Browser: http://127.0.0
+Invoke-RestMethod -Uri "http://127.0.0" -Method Get
+```
+
+---
+
+## 14. Phase 4 (Upcoming): Containerize Underwriting API with Docker
+```powershell
+# 1. Build production Docker image for the FastAPI underwriting service
+docker build -t msme-underwriting-api:v1.0.0 .
+
+# 2. Run container locally (passing AWS credentials so container can pull latest model from S3)
+docker run -d -p 8000:8000 `
+  -e AWS_ACCESS_KEY_ID=$env:AWS_ACCESS_KEY_ID `
+  -e AWS_SECRET_ACCESS_KEY=\$env:AWS_SECRET_ACCESS_KEY `
+  -e AWS_DEFAULT_REGION=ap-southeast-2 `
+  --name msme-api msme-underwriting-api:v1.0.0
+
+# 3. Test containerized endpoint & stop container when done
+Invoke-RestMethod -Uri "http://127.0.0" -Method Get
+docker stop msme-api && docker rm msme-api
+```
+
+---
+
+## 15. Phase 5 (Upcoming): Automated CI/CD Pipeline (`.github/workflows/ci.yml`)
+```powershell
+# 1. Run automated unit tests locally before pushing
+python -m pytest tests/ -v
+
+# 2. Validate Terraform formatting & configuration
+Push-Location infra\terraform
+terraform fmt -check
+terraform validate
+Pop-Location
+
+# 3. Commit and push final MLOps serving + Docker + CI/CD checkpoint to GitHub
+git status
+git add .
+git commit -m "feat(mlops): add FastAPI underwriting endpoint, Dockerfile, pytest suite, and GitHub Actions CI"
+git push
+```

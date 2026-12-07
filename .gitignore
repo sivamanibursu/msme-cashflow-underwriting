@@ -25,3 +25,5 @@ terraform.rc
 # Environment variables
 .env
 *tfplan*
+artifacts/
+mlruns/

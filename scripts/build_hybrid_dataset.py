@@ -39,10 +39,13 @@ for fpath in sba_files:
 sba_raw = pl.concat(sba_frames, how="vertical")
 
 dim_sme = (
-    sba_raw.filter(pl.col("LoanStatus").str.strip_chars().str.to_uppercase().is_in(["CHGOFF", "PIF"]))
+    sba_raw.with_columns(
+        pl.col("LoanStatus").str.replace_all(r"\s+", "").str.to_uppercase().alias("clean_status")
+    )
+    .filter(pl.col("clean_status").is_in(["CHGOFF", "PIF"]))
     .with_columns(
         pl.arange(1, pl.len() + 1).alias("sme_num"),
-        pl.when(pl.col("LoanStatus").str.strip_chars().str.to_uppercase() == "CHGOFF")
+        pl.when(pl.col("clean_status") == "CHGOFF")
           .then(1)
           .otherwise(0)
           .alias("default_flag"),
@@ -72,7 +75,7 @@ dim_sme = (
 )
 
 dim_sme.write_parquet(f"{OUTPUT_BASE}/dim_sme_applications.parquet")
-print(f"Saved dim_sme_applications.parquet: {dim_sme.shape}")
+print(f"Saved dim_sme_applications.parquet: {dim_sme.shape} | Default Rate: {dim_sme['default_flag'].mean():.2%}")
 
 # 3. Process Synthetic Bank Ledger JSON Statements (From train/ only)
 print(f"Parsing {len(json_files)} bank ledger JSON files from train/...")

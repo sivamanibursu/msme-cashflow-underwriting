@@ -252,60 +252,42 @@ git add .
 git commit -m "feat(gold-ml): build 515k-row gold feature store, train xgboost model, and register bundle in S3"
 git push
 ```
-
 ---
+## 13. Phase 3: Real-Time FastAPI Scoring Service & Unit Tests (`app/main.py`)
 
-## 13. Phase 3 (Upcoming): Real-Time FastAPI Scoring Service (`app/main.py`)
+### Files Created & Configured
+* **`app/__init__.py` & `app/main.py`:** Built the FastAPI microservice (`MSME Cash-Flow Underwriting API v1.0.0`) with:
+  * **Startup S3 Loader (`lifespan`):** Downloads `underwriting_pipeline.joblib` and `model_metadata.json` from `s3://msme-cashflow-underwriting-ml-registry-5bd6f33d/models/underwriting_xgb/latest/` into `artifacts/latest/`.
+  * **Input Validation (`BorrowerApplication`):** Validates incoming JSON loan requests using Pydantic across all 28 numeric and 2 categorical features (`naics_sector_2d`, `region_state`) expected by the pipeline, plus real-time ratio engineering (`inflow_outflow_ratio`, `net_monthly_cashflow_90d`, `late_settlement_rate`, `loan_to_avg_balance_ratio`, `debt_service_coverage_proxy`).
+  * **Endpoints & Risk Tiering:** Exposes `GET /health` and `POST /predict`, mapping default probability to `LOW / APPROVE` (`< 0.12`), `MEDIUM / MANUAL_REVIEW` (`0.12–0.25`), and `HIGH / DECLINE` (`>= 0.25`).
+* **`tests/test_api.py`:** Created automated `pytest` unit tests covering `/health`, low-risk `APPROVE`, and high-risk `DECLINE` scenarios using a mock pipeline (`DummyPipeline`) and `SKIP_S3_DOWNLOAD="true"`.
+* **`requirements.txt`:** Pinned serving, testing, and ML dependencies (`fastapi`, `uvicorn`, `pydantic`, `boto3`, `joblib`, `pandas`, `numpy`, `scikit-learn==1.9.1`, `xgboost`, `pytest`, `httpx`) to match the serialized S3 model artifact.
+
+### Commands Executed & Local Verification
 ```powershell
-# 1. Create root-level app/, tests/, and GitHub Actions workflow directories (separate from scripts/)
-New-Item -ItemType Directory -Force -Path app, tests, .github\workflows | Out-Null
+# 1. Created Python 3.12 virtual environment and installed pinned dependencies
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip install "scikit-learn==1.9.1"
 
-# 2. Install FastAPI serving & testing libraries
-python -m pip install fastapi uvicorn pydantic httpx pytest
-
-# 3. Run the FastAPI underwriting microservice locally (loads model from artifacts/ or S3 ml-registry)
-python -m uvicorn app.main:app --reload --port 8000
-
-# 4. Verify interactive Swagger docs & health endpoint in browser or PowerShell
-# Browser: http://127.0.0
-Invoke-RestMethod -Uri "http://127.0.0" -Method Get
-```
-
----
-
-## 14. Phase 4 (Upcoming): Containerize Underwriting API with Docker
-```powershell
-# 1. Build production Docker image for the FastAPI underwriting service
-docker build -t msme-underwriting-api:v1.0.0 .
-
-# 2. Run container locally (passing AWS credentials so container can pull latest model from S3)
-docker run -d -p 8000:8000 `
-  -e AWS_ACCESS_KEY_ID=$env:AWS_ACCESS_KEY_ID `
-  -e AWS_SECRET_ACCESS_KEY=\$env:AWS_SECRET_ACCESS_KEY `
-  -e AWS_DEFAULT_REGION=ap-southeast-2 `
-  --name msme-api msme-underwriting-api:v1.0.0
-
-# 3. Test containerized endpoint & stop container when done
-Invoke-RestMethod -Uri "http://127.0.0" -Method Get
-docker stop msme-api && docker rm msme-api
-```
-
----
-
-## 15. Phase 5 (Upcoming): Automated CI/CD Pipeline (`.github/workflows/ci.yml`)
-```powershell
-# 1. Run automated unit tests locally before pushing
+# 2. Ran automated unit tests locally (mocked pipeline, no live S3 call)
+\$env:SKIP_S3_DOWNLOAD="true"
 python -m pytest tests/ -v
+Remove-Item Env:SKIP_S3_DOWNLOAD -ErrorAction SilentlyContinue
 
-# 2. Validate Terraform formatting & configuration
-Push-Location infra\terraform
-terraform fmt -check
-terraform validate
-Pop-Location
+# 3. Started the FastAPI underwriting microservice locally (loaded v1.0.0 model from S3 ml-registry)
+python -m uvicorn app.main:app --port 8000
 
-# 3. Commit and push final MLOps serving + Docker + CI/CD checkpoint to GitHub
+# 4. Verified interactively in browser via Swagger UI (http://127.0.0):
+# - GET /health   -> 200 OK (status: "ok", model_loaded: true, model_version: "v1.0.0")
+# - POST /predict -> 200 OK (default_probability: 0.591, risk_tier: "HIGH", decision: "DECLINE")
+
+# 5. Committed and pushed Phase 3 FastAPI + unit test checkpoint to GitHub
 git status
 git add .
-git commit -m "feat(mlops): add FastAPI underwriting endpoint, Dockerfile, pytest suite, and GitHub Actions CI"
+git commit -m "feat(api): add FastAPI underwriting scoring service, pytest suite, and setup docs"
 git push
 ```
+
